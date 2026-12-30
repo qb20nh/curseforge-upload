@@ -87,3 +87,27 @@ async function server(t, options = {}) {
 }
 
 module.exports = { fixture, multipart, server };
+
+// One stored ZIP entry for testing archive structure without an external zip binary.
+function archive(name = "example.txt", contents = "test") {
+  const filename = Buffer.from(name);
+  const data = Buffer.from(contents);
+  const local = Buffer.alloc(30);
+  local.writeUInt32LE(0x04034b50);
+  local.writeUInt16LE(20, 4);
+  local.writeUInt32LE(require("node:zlib").crc32(data), 14);
+  local.writeUInt32LE(data.length, 18);
+  local.writeUInt32LE(data.length, 22);
+  local.writeUInt16LE(filename.length, 26);
+  const central = Buffer.alloc(46);
+  central.writeUInt32LE(0x02014b50);
+  local.copy(central, 6, 4);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50);
+  end.writeUInt16LE(1, 8);
+  end.writeUInt16LE(1, 10);
+  end.writeUInt32LE(central.length + filename.length, 12);
+  end.writeUInt32LE(local.length + filename.length + data.length, 16);
+  return Buffer.concat([local, filename, data, central, filename, end]);
+}
+module.exports.archive = archive;

@@ -50,16 +50,21 @@ function renderPreview(report, escape) {
     return "<tr>" + cells.map((cell) => `<td>${escape(cell)}</td>`).join("") + "</tr>";
   });
   const versions = report.versions.join(", ") || (report.files[0].parent ? "Inherited" : "None selected");
+  const check = report.project;
+  const coverage = check
+    ? `Public project: ${escape(check.slug)}. Author ID: ${escape(check.member || "not checked")}. Parent: ${escape(check.parent || "no lookup needed")}. Relations matched: ${check.relations}. Public files compared: ${check.checked}.`
+    : "Public project, parent, relation and file history checks disabled.";
   return heading +
+    `<p>Local content checked for duplicates. Archives inspected: ${report.archives}. ${coverage}</p>` +
     `<p>Project ${escape(report.projectID)}. Live version IDs: ${escape(versions)}.</p>` +
     "<table><tr><th>File</th><th>Bytes</th><th>SHA-256</th><th>Role</th><th>Release</th><th>Manual hold</th><th>Plan</th></tr>" +
     rows.join("") + "</table>" +
-    "<p>Catalog access cannot verify project permissions, parent eligibility, related projects, duplicate rejection, file inspection, moderation or upload acceptance.</p>";
+    "<p>Unverified: ownership, project permissions, final parent eligibility, private or global duplicates, server inspection, moderation and upload acceptance.</p>";
 }
 
-function renderSummary(report, token) {
+function renderSummary(report, token, key) {
   // Actions' summary helpers accept raw HTML; escape every user-controlled value.
-  const escape = (value) => redact(value, token)
+  const escape = (value) => redact(redact(value, token), key)
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")

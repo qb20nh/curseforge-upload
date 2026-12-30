@@ -4,7 +4,7 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 const { createHash } = require("node:crypto");
 const { upload } = require("../upload");
-const { fixture, server } = require("./helpers.cjs");
+const { archive, fixture, server } = require("./helpers.cjs");
 
 const token = "dry-run-test-secret";
 const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
@@ -17,7 +17,7 @@ const versions = [
 const types = [{ id: 9, name: "Environment", slug: "environment" }];
 
 async function setup(t, options = {}) {
-  const f = await fixture(t);
+  const f = await fixture(t, "primary mod.jar", archive());
   const s = await server(t, { versions, types, ...options });
   const inputs = {
     dry_run: "true", token, project_id: "123", game_endpoint: "minecraft",
@@ -55,11 +55,11 @@ async function setup(t, options = {}) {
 test("dry run resolves numeric and named selections once and hashes every file", async (t) => {
   const { f, run, paths } = await setup(t);
   const child = path.join(f.dir, "child.jar");
-  await fs.writeFile(child, "test");
+  await fs.writeFile(child, archive("child.txt"));
   const report = await run({ additional_files: child, game_versions: "1,2,environment:client" });
   assert.deepEqual(paths, ["/api/game/versions", "/api/game/version-types"]);
   assert.deepEqual(report.versions, [1, 2]);
-  assert.deepEqual(report.files.map((file) => file.sha256), [digest(f.bytes), digest("test")]);
+  assert.deepEqual(report.files.map((file) => file.sha256), [digest(f.bytes), digest(archive("child.txt"))]);
   assert.equal(report.files[0].hold, true);
   assert.equal(report.files[1].parent, "new main");
 });

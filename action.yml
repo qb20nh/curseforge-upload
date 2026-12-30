@@ -6,6 +6,22 @@ inputs:
     description: "Validate files and live CurseForge catalogs without uploading or writing receipts. Requires token. Only true or false."
     required: false
     default: "false"
+  project_checks:
+    description: "Dry run only. Require public project, parent, relation and file history checks using the separate REST API key."
+    required: false
+    default: "false"
+  curseforge_api_key:
+    description: "CurseForge REST API key for project_checks. Never use the upload token here."
+    required: false
+  expected_project_slug:
+    description: "Optional exact target slug for project_checks."
+    required: false
+  expected_member_id:
+    description: "Optional positive CurseForge author ID that must appear in the public project authors list. Does not establish upload rights."
+    required: false
+  minecraft_project_type:
+    description: "Dry run only. Choose mod or modpack to enforce Minecraft packaging rules."
+    required: false
   token:
     description: "Token used to authenticate with CurseForge API. Use a repository secret for this."
     required: true

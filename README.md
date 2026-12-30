@@ -2,6 +2,10 @@
 
 Upload a main file and its required attachments in one action invocation using the [CurseForge upload API](https://support.curseforge.com/en/support/solutions/articles/9000197321-curseforge-upload-api). This is the `qb20nh/curseforge-upload` fork of [itsmeow/curseforge-upload](https://github.com/itsmeow/curseforge-upload), preserving the MIT license and upstream attribution.
 
+## Unreleased validation checks
+
+Dry runs now check duplicate content and archive integrity. [Optional project checks](#public-project-checks) use a separate REST API key. These additions require a commit containing the new inputs. The published v4.2.0 action only runs the earlier catalog and local checks.
+
 ## New in v4.2.0
 
 Use [`dry_run: true`](#validate-before-uploading) to check a release against live version catalogs without sending files or changing receipts.
@@ -29,6 +33,11 @@ Supported platforms are GitHub-hosted Ubuntu, Windows and macOS runners. Self-ho
 | Input | Description | Default | Required |
 | --- | --- | --- | --- |
 | `dry_run` | `true` for read-only validation, `false` for a real upload. | `false` | No |
+| `project_checks` | Require read-only public project checks in a dry run. | `false` | No |
+| `curseforge_api_key` | Separate CurseForge REST API key for public checks. | Omitted | With `project_checks: true` |
+| `expected_project_slug` | Exact public slug of the intended project. Requires project checks. | Omitted | No |
+| `expected_member_id` | Positive CurseForge author ID expected in the public authors list. Requires project checks. | Omitted | No |
+| `minecraft_project_type` | Dry-run packaging checks for `mod` or `modpack`. | Omitted | No |
 | `token` | CurseForge **upload API token**, passed in `X-Api-Token`; use a repository secret. This is not a CurseForge for Studios API key. | — | Yes |
 | `project_id` | Positive safe-integer project ID from the project sidebar. | — | Yes |
 | `game_endpoint` | Single game DNS label, e.g. `minecraft`, `bukkit`, `kerbal`; normalized to lowercase. | — | Yes |
@@ -65,15 +74,46 @@ Supported platforms are GitHub-hosted Ubuntu, Windows and macOS runners. Self-ho
     manual_release: true
 ```
 
-The action reads and hashes each nonempty upload file, validates inputs, and constructs multipart forms locally. It sends only authenticated GET requests to `/api/game/versions` and, when needed, `/api/game/version-types`. A failed lookup fails the step. All selected IDs must exist, including numeric IDs. Minecraft main files must include a client or server environment, by name or equivalent ID. Existing-parent attachments inherit versions and still check catalog access.
+The action reads and hashes each nonempty upload file, validates inputs, and constructs multipart forms locally. By default it sends only authenticated GET requests to `/api/game/versions` and, when needed, `/api/game/version-types`. A failed lookup fails the step. All selected IDs must exist, including numeric IDs. Minecraft main files must include a client or server environment, by name or equivalent ID. Existing-parent attachments inherit versions and still check catalog access.
 
 A supplied receipt is checked in memory against current hashes, metadata and live version resolution. Changed mappings and uncertain uploads fail validation. Accepted files appear as skipped. No receipt is created or changed.
 
 Check `steps.check.outputs.validation_status` for `passed` or `failed`. Dry runs emit `publication_status: unknown` and omit `id` and `receipt`. The job summary lists file sizes, SHA-256 hashes, roles, release settings and resolved version IDs. Changelog contents stay local.
 
-**A pass cannot guarantee upload acceptance.** The API has no documented upload simulation. Catalog access cannot verify project permissions, parent eligibility, related project existence, duplicate rejection, file inspection or moderation. Relations are checked for syntax and supported types only.
+**A pass cannot guarantee upload acceptance.** The API has no documented upload simulation. Without project checks, relations are checked for syntax and supported types only.
 
 For a real upload, require a successful dry run and use the same files and settings in a separate approved step with `dry_run: false`. Keep `manual_release: true` to request a hold for every selected file. This creates real files that may enter moderation. A hold gives no guarantee of privacy or unlisted access, including for attachments.
+
+### Local file checks
+
+Dry runs reject identical SHA-256 content under different paths. They stream ZIP, JAR and LiteMod entries without extracting files, checking archive structure, safe paths, encryption and CRCs. The action rejects encrypted archives and limits each archive to 100,000 entries and 2 GiB expanded. These are local safeguards. Other extensions get the usual file and hash checks.
+
+Set `minecraft_project_type: mod` for Minecraft Java mods to require JAR or LiteMod files, with ZIP also accepted for attachments. Set `minecraft_project_type: modpack` to require a ZIP main file with a single root `manifest.json` (up to 1 MiB), Minecraft version, loader IDs, file list and matching `projectID` when present. Loader availability and referenced pack files remain unchecked. See [CurseForge file processors](https://support.curseforge.com/support/solutions/articles/9000210425-curseforge-file-processor-errors-per-game) and [rejection messages](https://support.curseforge.com/support/solutions/articles/9000205250-system-rejection-messages).
+
+### Public project checks
+
+Use the following inputs **only on the validation step**, with an action revision whose `action.yml` declares `project_checks`. Earlier versions can silently skip these checks. Keep the upload step gated on successful validation of the same files. Remove these options from the real upload step.
+
+```yaml
+# Add under with: on the dry-run step. Replace both example identities.
+dry_run: true
+project_checks: true
+curseforge_api_key: ${{ secrets.CF_REST_API_KEY }}
+expected_project_slug: my-mod
+expected_member_id: '123456'
+minecraft_project_type: mod
+```
+
+The upload token stays on the game endpoint. A separate [REST API key](https://docs.curseforge.com/rest-api/) goes only to `https://api.curseforge.com/v1/` as `x-api-key`. All reads use GET and reject redirects. Missing credentials, failed reads and incomplete history fail the step. No artifact bytes or local hashes go to this service.
+
+| Check | Passing condition | Remaining uncertainty |
+| --- | --- | --- |
+| Project | The project ID resolves and its game slug matches the endpoint. Optional slug and member ID match the project and public authors list. | Public membership cannot identify the upload token holder or prove [upload permissions](https://support.curseforge.com/support/solutions/articles/9000197203-project-member-management). |
+| Existing parent | A pending attachment targets an available main file on the same project and game with status Approved (4) or Released (10). | This conservative rule can reject valid hidden or held parents. The server decides attachment eligibility. A new main has no ID to check yet. |
+| Relations | Each exact slug resolves to one other project in the same game. | Private projects may be absent. Ambiguity fails validation. |
+| Duplicates | Pending files have no matching SHA-1 in the project's public file history. The action reads pages of 50 and fails if the 10,000-result limit prevents a complete scan. Accepted receipt entries are skipped. | CurseForge can compare across projects and against private or rejected files. |
+
+The job summary shows which checks ran. Server-side malware detection, private blacklists, moderation and acceptance remain unknown. The action does not guess a word filter or send test uploads.
 
 ## Publication policy
 

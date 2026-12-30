@@ -6,7 +6,13 @@ const { prepareReceipt, readReceipt, previewReceipt } = require("./receipts");
 const { EnvHttpProxyAgent } = require("undici");
 const { publicationStatus, renderSummary } = require("./reporting");
 
+const { checkOptions, inspectFiles, checkProject } = require("./preflight");
+
 const INPUTS = [
+  "project_checks",
+  "expected_project_slug",
+  "expected_member_id",
+  "minecraft_project_type",
   "dry_run",
   "project_id",
   "game_endpoint",
@@ -169,11 +175,17 @@ async function validate(inputs, warn, dryRun) {
     if (manualRelease !== "auto")
       metadata.isMarkedForManualRelease = manualRelease === "true";
     else if (!attachment && multiFile) metadata.isMarkedForManualRelease = true;
-    let sha256;
+    let sha256, sha1;
     if (dryRun && !blob.size) throw new Error(`Empty upload file: ${selectedPath}.`);
     if (managed || dryRun) {
       const hash = createHash("sha256");
-      for await (const chunk of blob.stream()) hash.update(chunk);
+      // Core API exposes SHA-1 for public file comparison. Receipts still use SHA-256.
+      const publicHash = dryRun && inputs.project_checks === "true" ? createHash("sha1") : null;
+      for await (const chunk of blob.stream()) {
+        hash.update(chunk);
+        publicHash?.update(chunk);
+      }
+      sha1 = publicHash?.digest("hex");
       sha256 = hash.digest("hex");
     }
     if (managed) {
@@ -186,7 +198,7 @@ async function validate(inputs, warn, dryRun) {
           "Upload paths and metadata must not contain the API token when saving a receipt.",
         );
     }
-    files.push({ path: selectedPath, blob, sha256, metadata });
+    files.push({ path: selectedPath, blob, sha256, sha1, metadata });
   }
   if (inputs.receipt) {
     const receiptPath = await fs.promises.realpath(inputs.receipt);
@@ -329,6 +341,7 @@ function receiptConfig(config, inputs) {
 }
 
 async function preview(config, inputs, fetch, timeoutMs) {
+  const archives = await inspectFiles(config, inputs.minecraft_project_type);
   const versions = await resolveVersions(
     config.entries, config.base, { "X-Api-Token": inputs.token },
     catalogOnly(fetch, config.base), inputs.token, timeoutMs,
@@ -337,6 +350,8 @@ async function preview(config, inputs, fetch, timeoutMs) {
   if (!config.parentID && versions.length) config.files[0].metadata.gameVersions = versions;
   // Validate saved metadata against today's resolution, including named selections.
   const receipt = config.managed ? await previewReceipt(receiptConfig(config, inputs)) : null;
+  const project = inputs.project_checks === "true"
+    ? await checkProject(config, inputs, receipt, fetch, timeoutMs) : null;
   const files = config.files.map((file, index) => {
     const record = receipt?.files[index];
     const metadata = record?.metadata || file.metadata;
@@ -349,7 +364,7 @@ async function preview(config, inputs, fetch, timeoutMs) {
       release: metadata.releaseType, hold: metadata.isMarkedForManualRelease,
     };
   });
-  return { dryRun: true, versions, files, projectID: config.projectID };
+  return { dryRun: true, versions, files, archives, project, projectID: config.projectID };
 }
 
 async function upload(
@@ -365,6 +380,7 @@ async function upload(
   if (!["true", "false"].includes(mode))
     throw new Error("dry_run must be true or false.");
   const dryRun = mode === "true";
+  checkOptions(inputs, dryRun);
   // Preserve a supplied receipt even when local preflight fails, without
   // trusting its contents or exposing a credential embedded in its path.
   if (!dryRun && inputs.receipt && (!inputs.token || !inputs.receipt.includes(inputs.token)))
@@ -537,7 +553,9 @@ async function runAction(core, options = {}) {
   try {
     token = core.getInput("token");
     if (token) core.setSecret(token);
-    inputs = { token };
+    const key = core.getInput("curseforge_api_key");
+    if (key) core.setSecret(key);
+    inputs = { token, curseforge_api_key: key };
     for (const name of INPUTS)
       inputs[name] = core.getInput(
         name,
@@ -563,10 +581,11 @@ async function runAction(core, options = {}) {
     if (report?.dryRun) core.info?.("Dry run passed. No files uploaded. Project permissions and upload acceptance remain unverified.");
     else core.setOutput("id", id);
   } catch (error) {
+    const message = redact(redact(error.message, token), inputs.curseforge_api_key);
     if (inputs.dry_run !== undefined && inputs.dry_run !== "false")
-      report = { dryRun: true, failed: true, error: redact(error.message, token) };
+      report = { dryRun: true, failed: true, error: message };
     else if (report) report.failed = true;
-    core.setFailed(redact(error.message, token));
+    core.setFailed(message);
   } finally {
     report ||= {
       selectedParentID: null,
@@ -581,7 +600,7 @@ async function runAction(core, options = {}) {
     core.setOutput("publication_status", publicationStatus(report));
     if (core.summary && process.env.GITHUB_STEP_SUMMARY) {
       try {
-        await core.summary.addRaw(renderSummary(report, token)).write();
+        await core.summary.addRaw(renderSummary(report, token, inputs.curseforge_api_key)).write();
       } catch {
         core.warning?.("Could not write the CurseForge job summary; check the action logs and saved receipt.");
       }

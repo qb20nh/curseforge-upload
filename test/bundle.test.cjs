@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const { spawn } = require("node:child_process");
 const fs = require("node:fs/promises");
 const path = require("node:path");
-const { fixture, multipart, server } = require("./helpers.cjs");
+const { archive, fixture, multipart, server } = require("./helpers.cjs");
 
 function outputs(text) {
   const values = {};
@@ -502,7 +502,7 @@ for (const [side, id] of [["client", 4], ["server", 5]]) {
 
 for (const mode of ["true", "invalid", "blank", "unauthorized"]) {
   test("bundled dry run reports " + mode + " without upload outputs", async (t) => {
-    const f = await fixture(t);
+    const f = await fixture(t, "primary mod.jar", archive());
     const token = "bundled-secret";
     const s = await server(t, mode === "unauthorized" ? {
       respond(_req, res) {
@@ -539,10 +539,10 @@ for (const mode of ["true", "invalid", "blank", "unauthorized"]) {
 }
 
 test("bundled dry run previews attachments and never emits a supplied receipt on failure", async (t) => {
-  const f = await fixture(t);
+  const f = await fixture(t, "primary mod.jar", archive());
   const child = path.join(f.dir, "support.zip");
   const receipt = path.join(f.dir, "receipt.json");
-  await fs.writeFile(child, "attachment");
+  await fs.writeFile(child, archive("attachment.txt"));
   await fs.writeFile(receipt, "{}");
   const s = await server(t, {
     versions: [{ id: 22, slug: "client", gameVersionTypeID: 7 }],
@@ -555,7 +555,7 @@ test("bundled dry run previews attachments and never emits a supplied receipt on
   const plan = await run(t, inputs, s.base);
   assert.equal(plan.code, 0, plan.stdout + plan.stderr);
   assert.deepEqual(plan.outputs, { validation_status: "passed", publication_status: "unknown" });
-  assert.match(plan.summary, /support\.zip<\/td><td>10<\/td>/);
+  assert.ok(plan.summary.includes("support.zip</td><td>" + archive("attachment.txt").length + "</td>"));
   assert.match(plan.summary, /Attachment to new main/);
   assert.match(plan.summary, /<td>release<\/td><td>true<\/td>/);
   const failed = await run(t, { ...inputs, receipt }, s.base);
@@ -565,4 +565,31 @@ test("bundled dry run previews attachments and never emits a supplied receipt on
   assert.equal(await fs.readFile(receipt, "utf8"), "{}");
   assert.equal(s.uploads.length, 0);
   assert.ok(s.requests.every((req) => req.method === "GET" && !req.body.length));
+});
+
+test("bundled project checks isolate API keys and redact public read failures", async (t) => {
+  const f = await fixture(t, "source.jar", archive());
+  const token = "upload-test-secret";
+  const key = "rest-api-test-secret";
+  const s = await server(t, { respond(req, res) {
+    if (req.url.startsWith("/v1/")) {
+      res.writeHead(403);
+      res.end("denied " + key + " " + token);
+    } else res.end("[]");
+  } });
+  const result = await run(t, {
+    token, project_id: "123", game_endpoint: "minecraft", parent_file_id: "42",
+    file_path: f.file, dry_run: "true", project_checks: "true", curseforge_api_key: key,
+  }, s.base);
+  assert.equal(result.code, 1);
+  assert.deepEqual(result.outputs, { validation_status: "failed", publication_status: "unknown" });
+  assert.match(result.summary, /HTTP 403/);
+  assert.doesNotMatch(result.summary + result.output + result.stderr, /test-secret/);
+  assert.doesNotMatch(result.stdout.split(/\r?\n/).filter((line) => !line.startsWith("::add-mask::")).join(""), /test-secret/);
+  assert.deepEqual(s.requests.map((req) => req.url), ["/api/game/versions", "/v1/mods/123"]);
+  assert.ok(s.requests.every((req) => req.method === "GET" && !req.body.length));
+  assert.equal(s.requests[0].headers["x-api-token"], token);
+  assert.equal(s.requests[0].headers["x-api-key"], undefined);
+  assert.equal(s.requests[1].headers["x-api-token"], undefined);
+  assert.equal(s.requests[1].headers["x-api-key"], key);
 });

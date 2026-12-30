@@ -136,3 +136,53 @@ test("dry run checks saved selections, hashes and states without modifying recei
     assert.equal((await fs.stat(receipt)).mtimeMs, before.mtimeMs);
   }
 });
+
+test("a numeric namespace must exist in the live type catalog", async (t) => {
+  const { run, paths } = await setup(t);
+  await assert.rejects(run({ game_versions: "8:1,9:2" }), /Version type "8" not found/);
+  assert.deepEqual(paths, ["/api/game/versions", "/api/game/version-types"]);
+});
+
+test("malformed live type data fails even with a recognizable environment", async (t) => {
+  const { run } = await setup(t, { types: [...types, null] });
+  await assert.rejects(run({ game_versions: "9:3" }), /Invalid game version type/);
+});
+
+test("non-Minecraft numeric namespaces fetch both catalogs once", async (t) => {
+  const { run } = await setup(t);
+  const calls = [];
+  const report = await run({ game_endpoint: "bukkit", game_versions: "9:2,9:3" }, {
+    fetch: (url, init) => {
+      calls.push(url.href);
+      assert.equal(init.method, "GET");
+      assert.equal(init.body, undefined);
+      assert.equal(init.headers["X-Api-Token"], token);
+      return Response.json(url.pathname.endsWith("versions") ? versions : types);
+    },
+  });
+  assert.deepEqual(report.versions, [2, 3]);
+  assert.deepEqual(calls, [
+    "https://bukkit.curseforge.com/api/game/versions",
+    "https://bukkit.curseforge.com/api/game/version-types",
+  ]);
+});
+
+test("dry-run transport blocks writes, bodies and any destination outside the catalog allowlist", () => {
+  const { catalogOnly } = require("../transport");
+  const base = new URL("https://minecraft.curseforge.com");
+  const calls = [];
+  const guarded = catalogOnly((url, init) => calls.push([url.href, init]), base);
+  const versionsPath = "/api/game/versions";
+  for (const [target, init] of [
+    [versionsPath, { method: "POST" }],
+    [versionsPath, { body: new FormData() }],
+    ["/api/projects/123/upload-file", {}],
+    ["/api/projects/123/update-file", {}],
+    [versionsPath + "?token=forbidden", {}],
+    ["https://bukkit.curseforge.com/api/game/versions", {}],
+    ["http://minecraft.curseforge.com/api/game/versions", {}],
+  ]) assert.throws(() => guarded(new URL(target, base), init), /blocked/);
+  assert.deepEqual(calls, []);
+  guarded(new URL(versionsPath, base), { redirect: "follow" });
+  assert.deepEqual(calls, [[base.origin + versionsPath, { redirect: "manual", method: "GET" }]]);
+});

@@ -537,3 +537,32 @@ for (const mode of ["true", "invalid", "blank", "unauthorized"]) {
     } else assert.match(result.summary, mode === "unauthorized" ? /401/ : /dry_run/);
   });
 }
+
+test("bundled dry run previews attachments and never emits a supplied receipt on failure", async (t) => {
+  const f = await fixture(t);
+  const child = path.join(f.dir, "support.zip");
+  const receipt = path.join(f.dir, "receipt.json");
+  await fs.writeFile(child, "attachment");
+  await fs.writeFile(receipt, "{}");
+  const s = await server(t, {
+    versions: [{ id: 22, slug: "client", gameVersionTypeID: 7 }],
+    types: [{ id: 7, slug: "environment" }],
+  });
+  const inputs = {
+    token: "test-dry-secret", game_endpoint: "minecraft", project_id: "123",
+    file_path: f.file, additional_files: child, dry_run: "true", game_versions: "22",
+  };
+  const plan = await run(t, inputs, s.base);
+  assert.equal(plan.code, 0, plan.stdout + plan.stderr);
+  assert.deepEqual(plan.outputs, { validation_status: "passed", publication_status: "unknown" });
+  assert.match(plan.summary, /support\.zip<\/td><td>10<\/td>/);
+  assert.match(plan.summary, /Attachment to new main/);
+  assert.match(plan.summary, /<td>release<\/td><td>true<\/td>/);
+  const failed = await run(t, { ...inputs, receipt }, s.base);
+  assert.equal(failed.code, 1);
+  assert.deepEqual(failed.outputs, { validation_status: "failed", publication_status: "unknown" });
+  assert.match(failed.summary, /unsupported schema/);
+  assert.equal(await fs.readFile(receipt, "utf8"), "{}");
+  assert.equal(s.uploads.length, 0);
+  assert.ok(s.requests.every((req) => req.method === "GET" && !req.body.length));
+});

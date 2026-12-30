@@ -68637,6 +68637,16 @@ function excerpt(text, token) {
   });
 }
 
+function catalogOnly(fetch, base) {
+  const allowed = new Set(["/api/game/versions", "/api/game/version-types"]
+    .map((pathname) => new URL(pathname, base).href));
+  return (url, init) => {
+    if (!allowed.has(url.href) || (init.method ?? "GET") !== "GET" || init.body != null)
+      throw new Error("Dry run blocked a non-catalog request.");
+    return fetch(url, { ...init, method: "GET", redirect: "manual" });
+  };
+}
+
 async function requestJSON(
   fetch,
   url,
@@ -68823,7 +68833,7 @@ async function uploadFile({
   }
 }
 
-module.exports = { requestJSON, redact, UNCERTAIN, uploadFile, buildForm };
+module.exports = { catalogOnly, requestJSON, redact, UNCERTAIN, uploadFile, buildForm };
 
 
 /***/ }),
@@ -68834,7 +68844,7 @@ module.exports = { requestJSON, redact, UNCERTAIN, uploadFile, buildForm };
 const fs = __nccwpck_require__(3024);
 const path = __nccwpck_require__(6760);
 const { createHash } = __nccwpck_require__(7598);
-const { requestJSON, uploadFile, buildForm, redact } = __nccwpck_require__(8629);
+const { requestJSON, uploadFile, buildForm, catalogOnly, redact } = __nccwpck_require__(8629);
 const { prepareReceipt, readReceipt, previewReceipt } = __nccwpck_require__(2623);
 const { EnvHttpProxyAgent } = __nccwpck_require__(6752);
 const { publicationStatus, renderSummary } = __nccwpck_require__(9190);
@@ -69074,7 +69084,8 @@ async function resolveVersions(
   }
   if (live && catalog.some((row) => !row || !Number.isSafeInteger(row.id) || row.id <= 0))
     throw new Error("Invalid game version catalog entry.");
-  if (requireEnvironment || entries.some((entry) => entry.type !== null && entry.typeID === null)) {
+  const needsTypes = entries.some((entry) => entry.type !== null && (live || entry.typeID === null));
+  if (requireEnvironment || needsTypes) {
     const result = await requestJSON(
       fetch,
       new URL("/api/game/version-types", base),
@@ -69088,15 +69099,19 @@ async function resolveVersions(
         `Version type catalog request failed (HTTP ${result.status}): expected a JSON array.`,
       );
     types = result.data;
+    if (live && types.some((row) => !row || !Number.isSafeInteger(row.id) || row.id <= 0))
+      throw new Error("Invalid game version type catalog entry.");
   }
   const selected = entries.map((entry) => {
     if (!live && entry.type === null && entry.versionID !== null) return { id: entry.versionID };
     let typeID = entry.typeID;
-    if (entry.type !== null && typeID === null) {
+    if (entry.type !== null && (live || typeID === null)) {
       const type = uniqueMatch(
         types.filter(
           (value) =>
-            value && (value.name === entry.type || value.slug === entry.type),
+            value && (typeID === null
+              ? value.name === entry.type || value.slug === entry.type
+              : value.id === typeID),
         ),
         `Version type "${entry.type}"`,
       );
@@ -69143,16 +69158,6 @@ function progressSummary(receipt, complete) {
   const held = receipt.data.selectedParentID === null &&
     receipt.data.files[0].metadata.isMarkedForManualRelease === true;
   return `${complete ? "Complete upload" : "Partial upload"}; parent ID: ${receipt.data.parentID || "not accepted"}; accepted: ${describe(accepted)}; pending: ${describe(pending)}; retry attempts: ${retries}; receipt: ${receipt.path}. ${held ? "The main file is configured to be held for manual release; approval and public visibility are unverified. After every required file is accepted and approved, release the held files from the dashboard." : "API acceptance does not confirm approval or public release."}`;
-}
-
-function catalogOnly(fetch, base) {
-  const allowed = new Set(["/api/game/versions", "/api/game/version-types"]
-    .map((pathname) => new URL(pathname, base).href));
-  return (url, init) => {
-    if (!allowed.has(url.href) || (init.method ?? "GET") !== "GET" || init.body != null)
-      throw new Error("Dry run blocked a non-catalog request.");
-    return fetch(url, { ...init, method: "GET", redirect: "manual" });
-  };
 }
 
 function receiptConfig(config, inputs) {

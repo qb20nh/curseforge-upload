@@ -78,6 +78,16 @@ function excerpt(text, token) {
   });
 }
 
+function catalogOnly(fetch, base) {
+  const allowed = new Set(["/api/game/versions", "/api/game/version-types"]
+    .map((pathname) => new URL(pathname, base).href));
+  return (url, init) => {
+    if (!allowed.has(url.href) || (init.method ?? "GET") !== "GET" || init.body != null)
+      throw new Error("Dry run blocked a non-catalog request.");
+    return fetch(url, { ...init, method: "GET", redirect: "manual" });
+  };
+}
+
 async function requestJSON(
   fetch,
   url,
@@ -264,4 +274,4 @@ async function uploadFile({
   }
 }
 
-module.exports = { requestJSON, redact, UNCERTAIN, uploadFile, buildForm };
+module.exports = { catalogOnly, requestJSON, redact, UNCERTAIN, uploadFile, buildForm };

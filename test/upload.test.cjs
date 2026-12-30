@@ -495,3 +495,54 @@ test("Unicode failure excerpts obey the 4 KiB byte limit", async (t) => {
     return true;
   });
 });
+
+test("changelog files preserve UTF-8 text and infer or override format", async (t) => {
+  const f = await fixture(t);
+  const s = await server(t);
+  const text = "  Release 🚀\r\nSecond line\n";
+  for (const [extension, expected, override] of [
+    ["MD", "markdown"], ["markdown", "markdown"], ["htm", "html"],
+    ["HTML", "html"], ["txt", "text"], ["other", "text"], ["md", "html", "html"],
+  ]) {
+    const file = path.join(f.dir, "change log." + extension);
+    await fs.writeFile(file, "\uFEFF" + text);
+    await upload({
+      ...input(f.file), changelog_file: file, changelog_type: override,
+    }, { fetch: s.fetch });
+    const request = s.uploads.at(-1);
+    const { metadata } = multipart(request, request.body);
+    assert.equal(metadata.changelog, text);
+    assert.equal(metadata.changelogType, expected);
+  }
+});
+
+test("invalid changelog files fail before catalog or upload requests", async (t) => {
+  const f = await fixture(t);
+  const s = await server(t);
+  const file = path.join(f.dir, "notes.md");
+  await fs.writeFile(file, token);
+  for (const values of [
+    { changelog_file: file, changelog: "inline" },
+    { changelog_file: file },
+    { changelog_file: f.dir },
+    { changelog_file: path.join(f.dir, "missing") },
+  ]) {
+    await assert.rejects(upload({
+      ...input(f.file), game_versions: "Fabric", ...values,
+    }, { fetch: s.fetch }), /changelog_file/);
+  }
+  assert.equal(s.requests.length, 0);
+});
+
+test("empty changelog file warns and still uploads", async (t) => {
+  const f = await fixture(t);
+  const s = await server(t);
+  const file = path.join(f.dir, "empty.md");
+  await fs.writeFile(file, "");
+  const core = actionCore({ ...input(f.file), changelog_file: file });
+  const warnings = [];
+  core.warning = (message) => warnings.push(message);
+  await runAction(core, { fetch: s.fetch });
+  assert.match(warnings[0], /empty/);
+  assert.equal(multipart(s.uploads[0], s.uploads[0].body).metadata.changelog, "");
+});

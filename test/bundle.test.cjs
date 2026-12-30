@@ -58,6 +58,7 @@ async function run(t, values, base, outputEOL = "") {
       delete env[key];
   Object.assign(env, {
     GITHUB_OUTPUT: f.file,
+    GITHUB_WORKSPACE: path.dirname(values.file_path || f.file),
     GITHUB_STEP_SUMMARY: summaryPath,
     GITHUB_ACTIONS: "true",
     TEST_HTTP_BASE: base,
@@ -467,3 +468,34 @@ for (const failure of [
       "primary mod.jar", "unknown", state, "unknown", "unknown",
     ]], "unknown");
   });
+
+for (const [side, id] of [["client", 4], ["server", 5]]) {
+  test("bundled Minecraft " + side + " example with workspace changelog", async (t) => {
+    const f = await fixture(t);
+    await fs.writeFile(path.join(f.dir, "CHANGELOG.md"), "# Changes\n");
+    const s = await server(t, {
+      types: [
+        { id: 10, name: "Minecraft 1.20" },
+        { id: 20, name: "Environment", slug: "environment" },
+      ],
+      versions: [
+        { id: 1, name: "1.20.1", gameVersionTypeID: 10 },
+        { id: 2, name: "Java 17" },
+        { id: 3, name: "Fabric" },
+        { id: 4, name: "Client", slug: "client", gameVersionTypeID: 20 },
+        { id: 5, name: "Server", slug: "server", gameVersionTypeID: 20 },
+        { id: 6, slug: side, gameVersionTypeID: 30 },
+      ],
+    });
+    const result = await run(t, {
+      token: "bundled-secret", project_id: "123", game_endpoint: "minecraft",
+      file_path: f.file, changelog_file: "CHANGELOG.md",
+      game_versions: "Minecraft 1.20:1.20.1,Java 17,Fabric,environment:" + side,
+    }, s.base);
+    assert.equal(result.code, 0, result.stdout + result.stderr);
+    const { metadata } = multipart(s.uploads[0], s.uploads[0].body);
+    assert.deepEqual(metadata.gameVersions, [1, 2, 3, id]);
+    assert.equal(metadata.changelog, "# Changes\n");
+    assert.equal(metadata.changelogType, "markdown");
+  });
+}

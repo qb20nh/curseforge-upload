@@ -13,6 +13,7 @@ const INPUTS = [
   "additional_files",
   "receipt",
   "changelog",
+  "changelog_file",
   "changelog_type",
   "display_name",
   "parent_file_id",
@@ -63,7 +64,26 @@ function versionEntries(value) {
     });
 }
 
-async function validate(inputs) {
+async function resolveChangelog(inputs, warn) {
+  const { changelog = "", changelog_file: file, changelog_type: type } = inputs;
+  if (!file) return { changelog, changelogType: type || "markdown" };
+  if (changelog) throw new Error("Specify only one of changelog and changelog_file.");
+
+  const location = path.resolve(process.env.GITHUB_WORKSPACE || process.cwd(), file);
+  const stat = await fs.promises.stat(location).catch(() => null);
+  if (!stat?.isFile()) throw new Error("changelog_file must be a readable regular file.");
+  const contents = (await fs.promises.readFile(location, "utf8")).replace(/^\uFEFF/, "");
+  if (contents.includes(inputs.token)) throw new Error("changelog_file contains the API token.");
+  if (!contents.trim()) warn?.("The changelog file is empty.");
+
+  const extension = path.extname(file).toLowerCase();
+  let inferred = "text";
+  if ([".md", ".markdown"].includes(extension)) inferred = "markdown";
+  if ([".html", ".htm"].includes(extension)) inferred = "html";
+  return { changelog: contents, changelogType: type || inferred };
+}
+
+async function validate(inputs, warn) {
   if (!inputs.token) throw new Error("token is required.");
   const projectID = positiveID(inputs.project_id || "", "project_id");
   const endpoint = (inputs.game_endpoint || "").toLowerCase();
@@ -72,7 +92,7 @@ async function validate(inputs) {
   const file = inputs.file_path;
   if (!file) throw new Error("file_path is required.");
   const releaseType = inputs.release_type || "release";
-  const changelogType = inputs.changelog_type || "markdown";
+  const { changelog, changelogType } = await resolveChangelog(inputs, warn);
   const manualRelease = inputs.manual_release || "auto";
   if (!["auto", "true", "false"].includes(manualRelease))
     throw new Error("manual_release must be auto, true or false.");
@@ -119,7 +139,7 @@ async function validate(inputs) {
     throw new Error(
       "Receipt paths and version selections must not contain the API token.",
     );
-  const shared = { changelog: inputs.changelog || "", changelogType, releaseType };
+  const shared = { changelog, changelogType, releaseType };
   if (projects.length) shared.relations = { projects };
   const seen = new Set();
   const files = [];
@@ -280,14 +300,14 @@ async function upload(
     fetch: fetchOverride,
     catalogTimeoutMs = 30_000,
     uploadTimeoutMs = 600_000,
-    now, wait, onReceipt, onProgress, onReport, receiptDirectory,
+    now, wait, onReceipt, onProgress, onReport, receiptDirectory, warn,
   } = {},
 ) {
   // Preserve a supplied receipt even when local preflight fails, without
   // trusting its contents or exposing a credential embedded in its path.
   if (inputs.receipt && (!inputs.token || !inputs.receipt.includes(inputs.token)))
     await onReceipt?.(path.resolve(inputs.receipt));
-  const config = await validate(inputs);
+  const config = await validate(inputs, warn);
   let dispatcher, receipt, reconciliation;
   let reportReceiptPath = inputs.receipt;
   let reportData = {
@@ -454,11 +474,12 @@ async function runAction(core, options = {}) {
     for (const name of INPUTS)
       inputs[name] = core.getInput(
         name,
-        ["file_path", "additional_files", "receipt"].includes(name)
+        ["file_path", "additional_files", "receipt", "changelog_file"].includes(name)
           ? { trimWhitespace: false } : undefined,
       );
     const id = await upload(inputs, {
       ...options,
+      warn: (message) => core.warning?.(message),
       onReceipt: async (receiptPath) => {
         core.setOutput("receipt", receiptPath);
         await options.onReceipt?.(receiptPath);

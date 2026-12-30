@@ -772,3 +772,26 @@ test("an interrupted uploading receipt becomes uncertain and makes no requests",
   const after = await actionReceipt(resumed);
   assert.equal(after.receipt.files[2].state, "uncertain");
 });
+
+test("file changelog is shared with attachments and checked on resume", async (t) => {
+  const f = await family(t);
+  const s = await server(t, { respond: accept });
+  const file = path.join(f.dir, "notes.html");
+  await fs.writeFile(file, "<p>Release</p>");
+  const inputs = { ...f.inputs, changelog_file: file };
+  const core = actionCore(inputs);
+  await runAction(core, { fetch: s.fetch, receiptDirectory: f.dir });
+  const saved = await actionReceipt(core);
+  assert.equal(s.uploads.length, 3);
+  for (const request of s.uploads) {
+    const { metadata } = parseUpload(request);
+    assert.equal(metadata.changelog, "<p>Release</p>");
+    assert.equal(metadata.changelogType, "html");
+  }
+  await fs.writeFile(file, "<p>Changed</p>");
+  await assert.rejects(
+    upload({ ...inputs, receipt: saved.file }, { fetch: s.fetch }),
+    /metadata does not match/,
+  );
+  assert.equal(s.requests.length, 3);
+});

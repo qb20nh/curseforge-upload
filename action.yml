@@ -23,8 +23,11 @@ inputs:
   changelog:
     description: "The changelog text to put on the file."
     required: false
+  changelog_file:
+    description: "UTF-8 changelog path, relative to GITHUB_WORKSPACE or absolute. Omit changelog when using this input."
+    required: false
   changelog_type:
-    description: 'The type of the changelog. Allowed values: "text", "html" (aka. WYSIWYG), "markdown".'
+    description: 'Overrides file format inference. Inline text defaults to markdown. Allowed values: "text", "html" (aka. WYSIWYG), "markdown".'
     required: false
   display_name:
     description: "New main file's display name. Defaults to the filename; attachments always use their filenames."
@@ -33,7 +36,7 @@ inputs:
     description: "Positive numeric ID of an existing parent. All selected files become attachments and inherit its game versions; omit game_versions."
     required: false
   game_versions:
-    description: 'The game version IDs to select on this file. Separate IDs with "," (no quotes). See README for more info.'
+    description: 'Comma-separated IDs or names. For Minecraft main files include environment:server or environment:client as appropriate.'
     required: false
   release_type:
     description: 'The type of this release. Allowed values: "alpha", "beta", "release".'

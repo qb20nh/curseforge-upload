@@ -2,6 +2,12 @@
 
 Upload a main file and its required attachments in one action invocation using the [CurseForge upload API](https://support.curseforge.com/en/support/solutions/articles/9000197321-curseforge-upload-api). This is the `qb20nh/curseforge-upload` fork of [itsmeow/curseforge-upload](https://github.com/itsmeow/curseforge-upload), preserving the MIT license and upstream attribution.
 
+## New in v4.1.0
+
+Use `changelog_file: CHANGELOG.md` to read UTF-8 release notes from the workspace. Absolute paths also work. The action strips a leading BOM, preserves whitespace and warns about empty files. It infers Markdown for `.md` and `.markdown`, HTML for `.html` and `.htm`, and plain text otherwise, regardless of extension case. Set `changelog_type` to override this. Supply only one of `changelog` and `changelog_file`.
+
+Use a trusted file. Its contents are sent to CurseForge and saved in multi-file receipts. Restore the same contents and format when resuming.
+
 ## v4 migration
 
 v4.0.0 runs on Node 24 and replaces deprecated `request` with native `fetch`, `URL`, `FormData`, and file-backed `fs.openAsBlob`. The `punycode`, `url.parse()` and `util.isArray()` dependency warnings from v3 are removed. Updating the fork does not change workflows still referencing `itsmeow/curseforge-upload@v3.1.2`: switch their action reference to a published commit of this fork.
@@ -31,7 +37,8 @@ Supported platforms are GitHub-hosted Ubuntu, Windows and macOS runners. Self-ho
 | `manual_release` | `auto` preserves ordinary single-file behavior and requests a hold for a new main file with attachments. `true` requests a hold for every selected file. Explicit `false` is rejected for a new main file with attachments before requests. The API receives a Boolean, never `auto`. Dashboard release remains manual. | `auto` | No |
 | `display_name` | New main file's display name; when omitted CurseForge uses the filename. Attachments use their filenames. | Omitted | No |
 | `changelog` | Changelog text. | Empty | No |
-| `changelog_type` | `text`, `html`, or `markdown`. | `markdown` | No |
+| `changelog_file` | UTF-8 changelog path relative to `GITHUB_WORKSPACE` (current directory outside Actions) or absolute. | Omitted | No |
+| `changelog_type` | `text`, `html`, or `markdown`. | Inferred for files, otherwise `markdown` | No |
 | `relations` | Comma-separated `projectslug:relationType` pairs. Types: `embeddedLibrary`, `incompatible`, `optionalDependency`, `requiredDependency`, `tool`. | Omitted | No |
 | `parent_file_id` | Positive safe-integer existing parent ID. `file_path` and every additional file become attachments and inherit its versions; omit `game_versions`. | Omitted | No |
 
@@ -47,7 +54,7 @@ Supported platforms are GitHub-hosted Ubuntu, Windows and macOS runners. Self-ho
 
 Existing-parent uploads do not change that parent's publication policy. If it is already public, adding attachments cannot retroactively prevent users seeing an incomplete set. The action does not verify the parent's current visibility.
 
-The [official Upload API documentation](https://support.curseforge.com/en/support/solutions/articles/9000197321-curseforge-upload-api), checked 12 October 2026, documents `isMarkedForManualRelease` for `upload-file`. Its `update-file` operation changes changelog, display name, game versions, release classification and relations; it documents no hold toggle or publication operation. `releaseType` selects alpha/beta/release classification, not visibility. The documented upload-token API provides no file moderation/visibility read or atomic publication operation.
+The [official Upload API documentation](https://support.curseforge.com/en/support/solutions/articles/9000197321-curseforge-upload-api) documents `isMarkedForManualRelease` for `upload-file`. Its `update-file` operation changes changelog, display name, game versions, release classification and relations; it documents no hold toggle or publication operation. `releaseType` selects alpha/beta/release classification, not visibility. The documented upload-token API provides no file moderation/visibility read or atomic publication operation.
 
 Automatic approval checks, publication and public-state confirmation cannot be delivered through that documented interface. The action adds no automatic-release input or approval wait. After all required files are accepted, verify each file's approval in the dashboard, manually release the held main or selected files held by explicit `true`, and verify every selected file is public. It makes several upload requests, not an atomic batch. Child moderation, visibility before the parent, and whether releasing a parent releases its children remain unverified; a main-file hold is not a verified guarantee about child visibility.
 
@@ -70,7 +77,7 @@ jobs:
       # Run your build to produce mod.jar, mod-sources.jar and evidence.zip.
       - name: Upload mod and required attachments
         id: mod
-        uses: qb20nh/curseforge-upload@fix/publication-reporting # Replace with the full approved, pushed commit SHA
+        uses: qb20nh/curseforge-upload@master # Replace with the full approved, pushed commit SHA
         with:
           file_path: build/libs/mod.jar
           additional_files: |
@@ -78,7 +85,8 @@ jobs:
             build/evidence.zip
           game_endpoint: minecraft
           project_id: '12345' # Replace with your project ID
-          game_versions: 'Minecraft 1.20:1.20.1,Java 17,Fabric'
+          game_versions: 'Minecraft 1.20:1.20.1,Java 17,Fabric,environment:server'
+          changelog_file: CHANGELOG.md
           relations: fabric-api:requiredDependency
           token: ${{ secrets.CF_API_TOKEN }}
       - name: Preserve upload receipt
@@ -97,6 +105,10 @@ One invocation handles one main-file family. Consumers select their files, resto
 Obtain the existing upload token at <https://www.curseforge.com/account/api-tokens> and store it as a repository secret. The action masks it immediately. It is sent only in the authentication header, never in URLs or metadata.
 
 ## Version selection
+
+For Minecraft main files, include the applicable environment in `game_versions`, following [upstream guidance](https://github.com/itsmeow/curseforge-upload/commit/6e961856f3e9f5610878270483645a9921187511). Use `Minecraft 1.20:1.20.1,Java 17,Fabric,environment:client` for a client mod or `Minecraft 1.20:1.20.1,Java 17,Fabric,environment:server` for a server mod. Keep the selection identical on resume. Attachments inherit the parent selection.
+
+The upload API also accepts `gameVersionNames`. This action resolves names locally against the catalog and sends `gameVersions` IDs so ambiguous names fail before upload.
 
 Numeric selections such as `123,456` need no catalog request. Names and slugs are case-sensitive exact matches. A catalog is fetched once per action invocation; type metadata is fetched once only if a named type is specified.
 
@@ -164,7 +176,7 @@ jobs:
           path: saved-receipt
       - name: Resume missing uploads
         id: mod
-        uses: qb20nh/curseforge-upload@fix/publication-reporting # Replace with the full approved, pushed commit SHA
+        uses: qb20nh/curseforge-upload@master # Replace with the full approved, pushed commit SHA
         with:
           receipt: saved-receipt/receipt.json
           file_path: build/libs/mod.jar
@@ -173,7 +185,8 @@ jobs:
             build/evidence.zip
           game_endpoint: minecraft
           project_id: '12345'
-          game_versions: 'Minecraft 1.20:1.20.1,Java 17,Fabric'
+          game_versions: 'Minecraft 1.20:1.20.1,Java 17,Fabric,environment:server'
+          changelog_file: CHANGELOG.md
           relations: fabric-api:requiredDependency
           token: ${{ secrets.CF_API_TOKEN }}
       - name: Preserve updated receipt

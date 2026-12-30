@@ -190,10 +190,15 @@ async function syncDirectory(directory) {
   }
 }
 
-async function atomicSave(receiptPath, data) {
+function serializeReceipt(data) {
   const json = JSON.stringify(data, null, 2) + "\n";
   if (Buffer.byteLength(json) > MAX_BYTES)
     invalid("file exceeds the 8 MiB size limit");
+  return json;
+}
+
+async function atomicSave(receiptPath, data) {
+  const json = serializeReceipt(data);
   const directory = path.dirname(receiptPath);
   const temporary = path.join(directory, `.receipt-${randomUUID()}.tmp`);
   let handle;
@@ -213,6 +218,45 @@ async function atomicSave(receiptPath, data) {
   }
 }
 
+function newReceipt(config) {
+  let data = {
+    version: 1,
+    projectID: config.projectID,
+    endpoint: config.endpoint,
+    selectedParentID: config.selectedParentID,
+    parentID: config.selectedParentID,
+    versionSelection: config.versionSelection,
+    files: config.files.map((file) => ({
+      path: file.path,
+      sha256: file.sha256,
+      metadata: file.metadata,
+      id: null,
+      state: "pending",
+      attempts: 0,
+    })),
+  };
+  // Separate owned receipt data from the caller's metadata objects.
+  data = JSON.parse(JSON.stringify(data));
+  validateReceipt(data, config);
+  return data;
+}
+
+// Deliberately expose no save operation and never persist reconciliation.
+async function previewReceipt(config) {
+  if (!config.receipt) {
+    const data = newReceipt(config);
+    serializeReceipt(data);
+    return data;
+  }
+  const data = await readReceipt(config.receipt);
+  reconcileMain(data);
+  validateReceipt(data, config);
+  await separateFromUploads(config.receipt, config.files);
+  if (data.files.some((file) => ["uploading", "uncertain"].includes(file.state)))
+    invalid("uncertain upload requires dashboard reconciliation before resuming");
+  return data;
+}
+
 async function prepareReceipt(config) {
   let receiptPath = config.receipt;
   let validatedData;
@@ -225,25 +269,7 @@ async function prepareReceipt(config) {
       reconciled = reconcileMain(data);
       validateReceipt(data, config);
     } else {
-      data = {
-        version: 1,
-        projectID: config.projectID,
-        endpoint: config.endpoint,
-        selectedParentID: config.selectedParentID,
-        parentID: config.selectedParentID,
-        versionSelection: config.versionSelection,
-        files: config.files.map((file) => ({
-          path: file.path,
-          sha256: file.sha256,
-          metadata: file.metadata,
-          id: null,
-          state: "pending",
-          attempts: 0,
-        })),
-      };
-      // Separate owned receipt data from the caller's metadata objects.
-      data = JSON.parse(JSON.stringify(data));
-      validateReceipt(data, config);
+      data = newReceipt(config);
       const directory = await fs.mkdtemp(
         path.join(
           path.resolve(config.receiptDirectory || process.env.RUNNER_TEMP || os.tmpdir()),
@@ -284,4 +310,4 @@ async function prepareReceipt(config) {
   }
 }
 
-module.exports = { prepareReceipt, readReceipt };
+module.exports = { prepareReceipt, readReceipt, previewReceipt };

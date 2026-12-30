@@ -2,6 +2,10 @@ name: "Upload to CurseForge"
 description: "Uploads files to CurseForge via CurseForge API"
 author: "itsmeow"
 inputs:
+  dry_run:
+    description: "Validate files and live CurseForge catalogs without uploading or writing receipts. Requires token. Only true or false."
+    required: false
+    default: "false"
   token:
     description: "Token used to authenticate with CurseForge API. Use a repository secret for this."
     required: true
@@ -49,10 +53,12 @@ inputs:
     description: 'List of projects this file is related to and their relation type. Separate with "," (no quotes). Format: projectslug:relationType - Valid relationTypes are: embeddedLibrary, incompatible, optionalDependency, requiredDependency, and tool'
     required: false
 outputs:
+  validation_status:
+    description: "Dry runs only. passed or failed for local and live catalog validation. Upload acceptance remains unverified."
   id:
     description: "Accepted ID of file_path, emitted only when every selected file was accepted."
   receipt:
-    description: "Upload receipt path for multi-file or receipt-based runs, including failed runs. A supplied path survives preflight failures unless it contains the token. Preserve it with an if: always() artifact step."
+    description: "Upload receipt path for multi-file or receipt-based runs, including failed runs. Dry runs never emit receipt. For uploads, a supplied path survives preflight failures unless it contains the token. Preserve it with an if: always() artifact step."
   publication_status:
     description: "held only after action success when all uploads are accepted and current or saved original metadata requests a hold for the new main or every selected existing-parent attachment; otherwise unknown, including failures. held reports requested policy, not observed visibility. pending_approval and public require verified server status and are never emitted by the current API integration."
 runs:

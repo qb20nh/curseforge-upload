@@ -157,6 +157,13 @@ async function requestJSON(
   }
 }
 
+function buildForm(file, blob, metadataJSON) {
+  const form = new FormData();
+  form.append("file", blob, path.basename(file));
+  form.append("metadata", metadataJSON);
+  return form;
+}
+
 async function uploadFile({
   fetch,
   url,
@@ -185,9 +192,7 @@ async function uploadFile({
     });
   while (true) {
     if (deadline - now() <= 0) throw expired();
-    const form = new FormData();
-    form.append("file", blob, path.basename(file));
-    form.append("metadata", metadataJSON);
+    const form = buildForm(file, blob, metadataJSON);
     try {
       await onAttempt(attempts + 1);
     } catch (error) {
@@ -259,4 +264,4 @@ async function uploadFile({
   }
 }
 
-module.exports = { requestJSON, redact, UNCERTAIN, uploadFile };
+module.exports = { requestJSON, redact, UNCERTAIN, uploadFile, buildForm };

@@ -499,3 +499,41 @@ for (const [side, id] of [["client", 4], ["server", 5]]) {
     assert.equal(metadata.changelogType, "markdown");
   });
 }
+
+for (const mode of ["true", "invalid", "blank", "unauthorized"]) {
+  test("bundled dry run reports " + mode + " without upload outputs", async (t) => {
+    const f = await fixture(t);
+    const token = "bundled-secret";
+    const s = await server(t, mode === "unauthorized" ? {
+      respond(_req, res) {
+        res.writeHead(401);
+        res.end("denied <b>" + token + "</b>");
+      },
+    } : {
+      versions: [{ id: 23, name: "Server", gameVersionTypeID: 7 }],
+      types: [{ id: 7, name: "Environment" }],
+    });
+    const result = await run(t, {
+      token, project_id: "123", game_endpoint: "minecraft", file_path: f.file,
+      changelog: "private release notes", game_versions: "23",
+      dry_run: ({ invalid: "tru", blank: "" })[mode] ?? "true", manual_release: "true",
+    }, s.base);
+    const passed = mode === "true";
+    assert.equal(result.code, passed ? 0 : 1, result.stderr + result.stdout);
+    assert.deepEqual(result.outputs, {
+      validation_status: passed ? "passed" : "failed", publication_status: "unknown",
+    });
+    assert.equal(s.uploads.length, 0);
+    assert.equal(s.requests.length, passed ? 2 : Number(mode === "unauthorized"));
+    assert.ok(s.requests.every((r) => r.method === "GET" && !r.body.length));
+    assert.match(result.summary, /No files uploaded/);
+    assert.doesNotMatch(result.summary, /bundled-secret|private release notes|<b>/);
+    if (passed) {
+      assert.match(result.summary, /Live version IDs: 23/);
+      assert.match(result.summary, /primary mod.jar/);
+      assert.match(result.summary, /[a-f0-9]{64}/);
+      assert.match(result.summary, /Would upload/);
+      assert.match(result.summary, /project permissions/);
+    } else assert.match(result.summary, mode === "unauthorized" ? /401/ : /dry_run/);
+  });
+}

@@ -1,12 +1,13 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { createHash } = require("node:crypto");
-const { requestJSON, uploadFile, redact } = require("./transport");
-const { prepareReceipt, readReceipt } = require("./receipts");
+const { requestJSON, uploadFile, buildForm, redact } = require("./transport");
+const { prepareReceipt, readReceipt, previewReceipt } = require("./receipts");
 const { EnvHttpProxyAgent } = require("undici");
 const { publicationStatus, renderSummary } = require("./reporting");
 
 const INPUTS = [
+  "dry_run",
   "project_id",
   "game_endpoint",
   "file_path",
@@ -83,7 +84,7 @@ async function resolveChangelog(inputs, warn) {
   return { changelog: contents, changelogType: type || inferred };
 }
 
-async function validate(inputs, warn) {
+async function validate(inputs, warn, dryRun) {
   if (!inputs.token) throw new Error("token is required.");
   const projectID = positiveID(inputs.project_id || "", "project_id");
   const endpoint = (inputs.game_endpoint || "").toLowerCase();
@@ -169,10 +170,13 @@ async function validate(inputs, warn) {
       metadata.isMarkedForManualRelease = manualRelease === "true";
     else if (!attachment && multiFile) metadata.isMarkedForManualRelease = true;
     let sha256;
-    if (managed) {
+    if (dryRun && !blob.size) throw new Error(`Empty upload file: ${selectedPath}.`);
+    if (managed || dryRun) {
       const hash = createHash("sha256");
       for await (const chunk of blob.stream()) hash.update(chunk);
       sha256 = hash.digest("hex");
+    }
+    if (managed) {
       // A receipt contains the submitted metadata and paths, never credentials.
       if (
         selectedPath.includes(inputs.token) ||
@@ -214,11 +218,12 @@ async function resolveVersions(
   fetch,
   token,
   timeoutMs,
+  { live = false, requireEnvironment = false } = {},
 ) {
   let catalog = [],
     types = [];
   if (
-    entries.some((entry) => entry.type !== null || entry.versionID === null)
+    live || entries.some((entry) => entry.type !== null || entry.versionID === null)
   ) {
     const result = await requestJSON(
       fetch,
@@ -234,7 +239,9 @@ async function resolveVersions(
       );
     catalog = result.data;
   }
-  if (entries.some((entry) => entry.type !== null && entry.typeID === null)) {
+  if (live && catalog.some((row) => !row || !Number.isSafeInteger(row.id) || row.id <= 0))
+    throw new Error("Invalid game version catalog entry.");
+  if (requireEnvironment || entries.some((entry) => entry.type !== null && entry.typeID === null)) {
     const result = await requestJSON(
       fetch,
       new URL("/api/game/version-types", base),
@@ -249,8 +256,8 @@ async function resolveVersions(
       );
     types = result.data;
   }
-  const ids = entries.map((entry) => {
-    if (entry.type === null && entry.versionID !== null) return entry.versionID;
+  const selected = entries.map((entry) => {
+    if (!live && entry.type === null && entry.versionID !== null) return { id: entry.versionID };
     let typeID = entry.typeID;
     if (entry.type !== null && typeID === null) {
       const type = uniqueMatch(
@@ -274,9 +281,20 @@ async function resolveVersions(
       ),
       `Game version "${entry.entry}"`,
     );
-    return positiveID(version.id, "Resolved game version ID");
+    return version;
   });
-  return [...new Set(ids)];
+  if (requireEnvironment) {
+    const environment = uniqueMatch(
+      types.filter((type) => type?.slug === "environment" || type?.name === "Environment"),
+      "Minecraft Environment version type",
+    );
+    const typeID = positiveID(environment.id, "Environment type ID");
+    if (!selected.some((version) =>
+      String(version.gameVersionTypeID) === String(typeID) &&
+      (["client", "server"].includes(version.slug) || ["Client", "Server"].includes(version.name))))
+      throw new Error("Minecraft main files require environment:client or environment:server in game_versions.");
+  }
+  return [...new Set(selected.map((version) => positiveID(version.id, "Resolved game version ID")))];
 }
 
 function progressSummary(receipt, complete) {
@@ -294,6 +312,51 @@ function progressSummary(receipt, complete) {
   return `${complete ? "Complete upload" : "Partial upload"}; parent ID: ${receipt.data.parentID || "not accepted"}; accepted: ${describe(accepted)}; pending: ${describe(pending)}; retry attempts: ${retries}; receipt: ${receipt.path}. ${held ? "The main file is configured to be held for manual release; approval and public visibility are unverified. After every required file is accepted and approved, release the held files from the dashboard." : "API acceptance does not confirm approval or public release."}`;
 }
 
+function catalogOnly(fetch, base) {
+  const allowed = new Set(["/api/game/versions", "/api/game/version-types"]
+    .map((pathname) => new URL(pathname, base).href));
+  return (url, init) => {
+    if (!allowed.has(url.href) || (init.method ?? "GET") !== "GET" || init.body != null)
+      throw new Error("Dry run blocked a non-catalog request.");
+    return fetch(url, { ...init, method: "GET", redirect: "manual" });
+  };
+}
+
+function receiptConfig(config, inputs) {
+  return {
+    projectID: config.projectID,
+    endpoint: config.base.origin,
+    selectedParentID: config.parentID,
+    files: config.files,
+    versionSelection: config.entries.map((entry) => entry.entry),
+    receipt: inputs.receipt,
+  };
+}
+
+async function preview(config, inputs, fetch, timeoutMs) {
+  const versions = await resolveVersions(
+    config.entries, config.base, { "X-Api-Token": inputs.token },
+    catalogOnly(fetch, config.base), inputs.token, timeoutMs,
+    { live: true, requireEnvironment: !config.parentID && config.base.hostname === "minecraft.curseforge.com" },
+  );
+  if (!config.parentID && versions.length) config.files[0].metadata.gameVersions = versions;
+  // Validate saved metadata against today's resolution, including named selections.
+  const receipt = config.managed ? await previewReceipt(receiptConfig(config, inputs)) : null;
+  const files = config.files.map((file, index) => {
+    const record = receipt?.files[index];
+    const metadata = record?.metadata || file.metadata;
+    // A new main file has no server ID yet. Leave its children's parent ID null.
+    buildForm(file.path, file.blob, JSON.stringify(metadata));
+    return {
+      path: file.path, size: file.blob.size, sha256: file.sha256,
+      state: record?.state || "pending",
+      parent: Object.hasOwn(metadata, "parentFileID") ? metadata.parentFileID ?? "new main" : null,
+      release: metadata.releaseType, hold: metadata.isMarkedForManualRelease,
+    };
+  });
+  return { dryRun: true, versions, files, projectID: config.projectID };
+}
+
 async function upload(
   inputs,
   {
@@ -303,11 +366,15 @@ async function upload(
     now, wait, onReceipt, onProgress, onReport, receiptDirectory, warn,
   } = {},
 ) {
+  const mode = inputs.dry_run === undefined ? "false" : inputs.dry_run;
+  if (!["true", "false"].includes(mode))
+    throw new Error("dry_run must be true or false.");
+  const dryRun = mode === "true";
   // Preserve a supplied receipt even when local preflight fails, without
   // trusting its contents or exposing a credential embedded in its path.
-  if (inputs.receipt && (!inputs.token || !inputs.receipt.includes(inputs.token)))
+  if (!dryRun && inputs.receipt && (!inputs.token || !inputs.receipt.includes(inputs.token)))
     await onReceipt?.(path.resolve(inputs.receipt));
-  const config = await validate(inputs, warn);
+  const config = await validate(inputs, warn, dryRun);
   let dispatcher, receipt, reconciliation;
   let reportReceiptPath = inputs.receipt;
   let reportData = {
@@ -330,6 +397,16 @@ async function upload(
   };
   const fetch = fetchOverride || ((url, init) =>
     globalThis.fetch(url, { ...init, dispatcher: ensureDispatcher() }));
+  // Keep dry runs outside all upload, reconciliation and receipt error handlers.
+  if (dryRun) {
+    try {
+      const report = await preview(config, inputs, fetch, catalogTimeoutMs);
+      await onReport?.(report);
+    } finally {
+      await dispatcher?.close();
+    }
+    return;
+  }
   try {
     const headers = { "X-Api-Token": inputs.token };
     let candidate, versions;
@@ -354,12 +431,7 @@ async function upload(
       config.files[0].metadata.gameVersions = versions;
     if (config.managed) {
       receipt = await prepareReceipt({
-        projectID: config.projectID,
-        endpoint: config.base.origin,
-        selectedParentID: config.parentID,
-        files: config.files,
-        versionSelection: config.entries.map((entry) => entry.entry),
-        receipt: inputs.receipt, candidate, receiptDirectory,
+        ...receiptConfig(config, inputs), candidate, receiptDirectory,
       });
       reportData = receipt.data;
       if (!inputs.receipt) await onReceipt?.(receipt.path);
@@ -477,6 +549,9 @@ async function runAction(core, options = {}) {
         ["file_path", "additional_files", "receipt", "changelog_file"].includes(name)
           ? { trimWhitespace: false } : undefined,
       );
+    // An explicitly blank workflow expression must never enable uploads.
+    if (inputs.dry_run === "" && process.env.INPUT_DRY_RUN === undefined)
+      inputs.dry_run = "false";
     const id = await upload(inputs, {
       ...options,
       warn: (message) => core.warning?.(message),
@@ -490,9 +565,12 @@ async function runAction(core, options = {}) {
       },
       onReport: (value) => { report = value; },
     });
-    core.setOutput("id", id);
+    if (report?.dryRun) core.info?.("Dry run passed. No files uploaded. Project permissions and upload acceptance remain unverified.");
+    else core.setOutput("id", id);
   } catch (error) {
-    if (report) report.failed = true;
+    if (inputs.dry_run !== undefined && inputs.dry_run !== "false")
+      report = { dryRun: true, failed: true, error: redact(error.message, token) };
+    else if (report) report.failed = true;
     core.setFailed(redact(error.message, token));
   } finally {
     report ||= {
@@ -504,6 +582,7 @@ async function runAction(core, options = {}) {
         })),
       receiptPath: inputs.receipt,
     };
+    if (report.dryRun) core.setOutput("validation_status", report.failed ? "failed" : "passed");
     core.setOutput("publication_status", publicationStatus(report));
     if (core.summary && process.env.GITHUB_STEP_SUMMARY) {
       try {

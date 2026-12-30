@@ -2,6 +2,7 @@ const path = require("node:path");
 const { redact } = require("./transport");
 
 function publicationStatus(report) {
+  if (report.dryRun) return "unknown";
   const { files, selectedParentID } = report;
   if (report.failed || !files.length || !files.every((file) => file.state === "accepted"))
     return "unknown";
@@ -38,6 +39,24 @@ function nextAction(report) {
     : "Verify approval and publication of every selected file in the CurseForge dashboard.";
 }
 
+function renderPreview(report, escape) {
+  const heading = `<h3>CurseForge dry run ${report.failed ? "failed" : "passed"}</h3><p>No files uploaded. No receipts written.</p>`;
+  if (report.failed) return heading + `<p>${escape(report.error)}</p>`;
+  const rows = report.files.map((file) => {
+    const role = file.parent === null ? "Main" : `Attachment to ${file.parent}`;
+    const hold = file.hold === undefined ? "Default" : String(file.hold);
+    const cells = [path.basename(file.path), file.size, file.sha256, role, file.release,
+      hold, file.state === "accepted" ? "Skip (accepted)" : "Would upload"];
+    return "<tr>" + cells.map((cell) => `<td>${escape(cell)}</td>`).join("") + "</tr>";
+  });
+  const versions = report.versions.join(", ") || (report.files[0].parent ? "Inherited" : "None selected");
+  return heading +
+    `<p>Project ${escape(report.projectID)}. Live version IDs: ${escape(versions)}.</p>` +
+    "<table><tr><th>File</th><th>Bytes</th><th>SHA-256</th><th>Role</th><th>Release</th><th>Manual hold</th><th>Plan</th></tr>" +
+    rows.join("") + "</table>" +
+    "<p>Catalog access cannot verify project permissions, parent eligibility, related projects, duplicate rejection, file inspection, moderation or upload acceptance.</p>";
+}
+
 function renderSummary(report, token) {
   // Actions' summary helpers accept raw HTML; escape every user-controlled value.
   const escape = (value) => redact(value, token)
@@ -46,6 +65,7 @@ function renderSummary(report, token) {
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&#39;");
+  if (report.dryRun) return renderPreview(report, escape);
   const status = publicationStatus(report);
   const rows = report.files.map((file) => {
     const publication = file.state === "accepted" &&

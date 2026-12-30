@@ -4,9 +4,11 @@ Upload a main file and its required attachments in one action invocation using t
 
 ## New in v4.1.0
 
+Use [`dry_run: true`](#validate-before-uploading) to check a release against live version catalogs without sending files or changing receipts.
+
 Use `changelog_file: CHANGELOG.md` to read UTF-8 release notes from the workspace. Absolute paths also work. The action strips a leading BOM, preserves whitespace and warns about empty files. It infers Markdown for `.md` and `.markdown`, HTML for `.html` and `.htm`, and plain text otherwise, regardless of extension case. Set `changelog_type` to override this. Supply only one of `changelog` and `changelog_file`.
 
-Use a trusted file. Its contents are sent to CurseForge and saved in multi-file receipts. Restore the same contents and format when resuming.
+Use a trusted file. During a real upload its contents are sent to CurseForge and saved in multi-file receipts. Restore the same contents and format when resuming.
 
 ## v4 migration
 
@@ -26,6 +28,7 @@ Supported platforms are GitHub-hosted Ubuntu, Windows and macOS runners. Self-ho
 
 | Input | Description | Default | Required |
 | --- | --- | --- | --- |
+| `dry_run` | `true` for read-only validation, `false` for a real upload. | `false` | No |
 | `token` | CurseForge **upload API token**, passed in `X-Api-Token`; use a repository secret. This is not a CurseForge for Studios API key. | — | Yes |
 | `project_id` | Positive safe-integer project ID from the project sidebar. | — | Yes |
 | `game_endpoint` | Single game DNS label, e.g. `minecraft`, `bukkit`, `kerbal`; normalized to lowercase. | — | Yes |
@@ -41,6 +44,36 @@ Supported platforms are GitHub-hosted Ubuntu, Windows and macOS runners. Self-ho
 | `changelog_type` | `text`, `html`, or `markdown`. | Inferred for files, otherwise `markdown` | No |
 | `relations` | Comma-separated `projectslug:relationType` pairs. Types: `embeddedLibrary`, `incompatible`, `optionalDependency`, `requiredDependency`, `tool`. | Omitted | No |
 | `parent_file_id` | Positive safe-integer existing parent ID. `file_path` and every additional file become attachments and inherit its versions; omit `game_versions`. | Omitted | No |
+
+## Validate before uploading
+
+**Pin a commit that supports `dry_run`.** Older actions can ignore unfamiliar inputs and perform a real upload. Replace `FULL_COMMIT_SHA` below with the approved commit containing this feature. Use a trusted workflow with access to the upload token.
+
+```yaml
+- name: Validate CurseForge release
+  id: check
+  uses: qb20nh/curseforge-upload@FULL_COMMIT_SHA
+  with:
+    dry_run: true
+    token: ${{ secrets.CF_API_TOKEN }}
+    project_id: '12345'
+    game_endpoint: minecraft
+    file_path: build/libs/mod.jar
+    additional_files: build/libs/mod-sources.jar
+    changelog_file: CHANGELOG.md
+    game_versions: 'Minecraft 1.20:1.20.1,Java 17,Fabric,environment:server'
+    manual_release: true
+```
+
+The action reads and hashes each nonempty upload file, validates inputs, and constructs multipart forms locally. It sends only authenticated GET requests to `/api/game/versions` and, when needed, `/api/game/version-types`. A failed lookup fails the step. All selected IDs must exist, including numeric IDs. Minecraft main files must include a client or server environment, by name or equivalent ID. Existing-parent attachments inherit versions and still check catalog access.
+
+A supplied receipt is checked in memory against current hashes, metadata and live version resolution. Changed mappings and uncertain uploads fail validation. Accepted files appear as skipped. No receipt is created or changed.
+
+Check `steps.check.outputs.validation_status` for `passed` or `failed`. Dry runs emit `publication_status: unknown` and omit `id` and `receipt`. The job summary lists file sizes, SHA-256 hashes, roles, release settings and resolved version IDs. Changelog contents stay local.
+
+**A pass cannot guarantee upload acceptance.** The API has no documented upload simulation. Catalog access cannot verify project permissions, parent eligibility, related project existence, duplicate rejection, file inspection or moderation. Relations are checked for syntax and supported types only.
+
+For a real upload, use the same files and settings in a separate approved step with `dry_run: false`. Keep `manual_release: true` to request a hold for every selected file. This creates real files that may enter moderation. A hold gives no guarantee of privacy or unlisted access, including for attachments.
 
 ## Publication policy
 
@@ -110,7 +143,7 @@ For Minecraft main files, include the applicable environment in `game_versions`,
 
 The upload API also accepts `gameVersionNames`. This action resolves names locally against the catalog and sends `gameVersions` IDs so ambiguous names fail before upload.
 
-Numeric selections such as `123,456` need no catalog request. Names and slugs are case-sensitive exact matches. A catalog is fetched once per action invocation; type metadata is fetched once only if a named type is specified.
+For ordinary uploads, numeric selections such as `123,456` need no catalog request. Names and slugs are case-sensitive exact matches. A catalog is fetched once per action invocation; type metadata is fetched once only if a named type is specified.
 
 Minecraft and Bukkit can share version names, so `1.20.1` may be ambiguous. Use the precise catalog type name, slug, or ID: for example `Minecraft 1.20:1.20.1` or `<numeric-type-id>:1.20.1`. A requested selection must match exactly one type and version. Mixed selections retain order, with duplicate resolved IDs removed; commas and surrounding whitespace are accepted.
 
@@ -141,7 +174,7 @@ Failures report the operation and HTTP status when received. Displayed response 
 
 ## Receipts and resume
 
-Multi-file runs and runs using the `receipt` input expose `steps.<step-id>.outputs.receipt`, including failed uploads. Preserve that file with the always-run artifact step above. Receipt updates are atomic and saved after each accepted upload before the next file starts. Schema version 1 records the project (`projectID`), endpoint, selected parent (`selectedParentID`), accepted parent (`parentID`), the original game-version selections (`versionSelection`), and each file's path, SHA-256 hash, submitted metadata, accepted ID, state and attempts. Receipt JSON is limited to 8 MiB. It contains no credentials; retain it unchanged as trusted local state.
+Outside dry-run mode, multi-file runs and runs using the `receipt` input expose `steps.<step-id>.outputs.receipt`, including failed uploads. Preserve that file with the always-run artifact step above. Receipt updates are atomic and saved after each accepted upload before the next file starts. Schema version 1 records the project (`projectID`), endpoint, selected parent (`selectedParentID`), accepted parent (`parentID`), the original game-version selections (`versionSelection`), and each file's path, SHA-256 hash, submitted metadata, accepted ID, state and attempts. Receipt JSON is limited to 8 MiB. It contains no credentials; retain it unchanged as trusted local state.
 
 A supplied receipt path is still exposed after local preflight failures so the artifact step can preserve the existing file, unless the path contains the API token. Emitting that path does not establish that the receipt is valid.
 

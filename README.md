@@ -2,7 +2,7 @@
 
 Upload a main file and its required attachments in one action invocation using the [CurseForge upload API](https://support.curseforge.com/en/support/solutions/articles/9000197321-curseforge-upload-api). This is the `qb20nh/curseforge-upload` fork of [itsmeow/curseforge-upload](https://github.com/itsmeow/curseforge-upload), preserving the MIT license and upstream attribution.
 
-## New in v4.1.0
+## New in v4.2.0
 
 Use [`dry_run: true`](#validate-before-uploading) to check a release against live version catalogs without sending files or changing receipts.
 
@@ -47,12 +47,12 @@ Supported platforms are GitHub-hosted Ubuntu, Windows and macOS runners. Self-ho
 
 ## Validate before uploading
 
-**Pin a commit that supports `dry_run`.** Older actions can ignore unfamiliar inputs and perform a real upload. Replace `FULL_COMMIT_SHA` below with the approved commit containing this feature. Use a trusted workflow with access to the upload token.
+**Use v4.2.0 or a verified commit with dry-run support.** The v4.1.0 tag and earlier versions can ignore `dry_run` and perform a real upload. Use a trusted workflow with access to the upload token.
 
 ```yaml
 - name: Validate CurseForge release
   id: check
-  uses: qb20nh/curseforge-upload@FULL_COMMIT_SHA
+  uses: qb20nh/curseforge-upload@bc33ccf1bccac935f611b9342d05c718e4dca82a # v4.2.0 code
   with:
     dry_run: true
     token: ${{ secrets.CF_API_TOKEN }}
@@ -73,7 +73,7 @@ Check `steps.check.outputs.validation_status` for `passed` or `failed`. Dry runs
 
 **A pass cannot guarantee upload acceptance.** The API has no documented upload simulation. Catalog access cannot verify project permissions, parent eligibility, related project existence, duplicate rejection, file inspection or moderation. Relations are checked for syntax and supported types only.
 
-For a real upload, use the same files and settings in a separate approved step with `dry_run: false`. Keep `manual_release: true` to request a hold for every selected file. This creates real files that may enter moderation. A hold gives no guarantee of privacy or unlisted access, including for attachments.
+For a real upload, require a successful dry run and use the same files and settings in a separate approved step with `dry_run: false`. Keep `manual_release: true` to request a hold for every selected file. This creates real files that may enter moderation. A hold gives no guarantee of privacy or unlisted access, including for attachments.
 
 ## Publication policy
 
@@ -95,11 +95,17 @@ An authorized live check is still needed for attachment acceptance against an ap
 
 ## Workflow example
 
-Replace the branch reference below with the full approved, pushed commit SHA before using it in a consuming repository. This change does not create a tag or release.
+This workflow validates by default. Select **Upload after validation** when starting the workflow to send the same files after a successful check. Both steps pin the same action code.
 
 ```yaml
 name: Build release
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Upload after validation
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -108,10 +114,27 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
       # Run your build to produce mod.jar, mod-sources.jar and evidence.zip.
-      - name: Upload mod and required attachments
-        id: mod
-        uses: qb20nh/curseforge-upload@master # Replace with the full approved, pushed commit SHA
+      - name: Validate mod and required attachments
+        id: check
+        uses: qb20nh/curseforge-upload@bc33ccf1bccac935f611b9342d05c718e4dca82a # v4.2.0 code
         with:
+          dry_run: true
+          file_path: build/libs/mod.jar
+          additional_files: |
+            build/libs/mod-sources.jar
+            build/evidence.zip
+          game_endpoint: minecraft
+          project_id: '12345' # Replace with your project ID
+          game_versions: 'Minecraft 1.20:1.20.1,Java 17,Fabric,environment:server'
+          changelog_file: CHANGELOG.md
+          relations: fabric-api:requiredDependency
+          token: ${{ secrets.CF_API_TOKEN }}
+      - name: Upload mod and required attachments
+        if: ${{ inputs.publish && steps.check.outputs.validation_status == 'passed' }}
+        id: mod
+        uses: qb20nh/curseforge-upload@bc33ccf1bccac935f611b9342d05c718e4dca82a # v4.2.0 code
+        with:
+          dry_run: false
           file_path: build/libs/mod.jar
           additional_files: |
             build/libs/mod-sources.jar
@@ -200,7 +223,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-      # Restore the original mod.jar, mod-sources.jar and evidence.zip at their original paths.
+      # Restore the original build files and CHANGELOG.md at their original paths.
       - uses: actions/download-artifact@v4
         with:
           name: curseforge-receipt
@@ -209,7 +232,7 @@ jobs:
           path: saved-receipt
       - name: Resume missing uploads
         id: mod
-        uses: qb20nh/curseforge-upload@master # Replace with the full approved, pushed commit SHA
+        uses: qb20nh/curseforge-upload@bc33ccf1bccac935f611b9342d05c718e4dca82a # v4.2.0 code
         with:
           receipt: saved-receipt/receipt.json
           file_path: build/libs/mod.jar

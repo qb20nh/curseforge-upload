@@ -2,13 +2,9 @@
 
 Upload a main file and its required attachments in one action invocation using the [CurseForge upload API](https://support.curseforge.com/en/support/solutions/articles/9000197321-curseforge-upload-api). This is the `qb20nh/curseforge-upload` fork of [itsmeow/curseforge-upload](https://github.com/itsmeow/curseforge-upload), preserving the MIT license and upstream attribution.
 
-## Unreleased validation checks
-
-Dry runs now check duplicate content and archive integrity. [Optional project checks](#public-project-checks) use a separate REST API key. These additions require a commit containing the new inputs. The published v4.2.0 action only runs the earlier catalog and local checks.
-
 ## New in v4.2.0
 
-Use [`dry_run: true`](#validate-before-uploading) to check a release against live version catalogs without sending files or changing receipts.
+Use [`dry_run: true`](#validate-before-uploading) to check a release against live version catalogs without sending files or changing receipts. Dry runs also reject duplicate content and check archive integrity. Enable [public project checks](#public-project-checks) with a separate REST API key to verify project identity, check existing parents and related projects, and compare pending files against public file history.
 
 Use `changelog_file: CHANGELOG.md` to read UTF-8 release notes from the workspace. Absolute paths also work. The action strips a leading BOM, preserves whitespace and warns about empty files. It infers Markdown for `.md` and `.markdown`, HTML for `.html` and `.htm`, and plain text otherwise, regardless of extension case. Set `changelog_type` to override this. Supply only one of `changelog` and `changelog_file`.
 
@@ -61,7 +57,7 @@ Supported platforms are GitHub-hosted Ubuntu, Windows and macOS runners. Self-ho
 ```yaml
 - name: Validate CurseForge release
   id: check
-  uses: qb20nh/curseforge-upload@bc33ccf1bccac935f611b9342d05c718e4dca82a # v4.2.0 code
+  uses: qb20nh/curseforge-upload@98d295c26b7104f35ec46fecbece37f0e026285f # v4.2.0
   with:
     dry_run: true
     token: ${{ secrets.CF_API_TOKEN }}
@@ -92,7 +88,7 @@ Set `minecraft_project_type: mod` for Minecraft Java mods to require JAR or Lite
 
 ### Public project checks
 
-Use the following inputs **only on the validation step**, with an action revision whose `action.yml` declares `project_checks`. Earlier versions can silently skip these checks. Keep the upload step gated on successful validation of the same files. Remove these options from the real upload step.
+In v4.2.0, add these inputs **only to the validation step**. Run the upload step only after the same files pass validation. If you pinned an earlier commit, update the SHA in both steps to match the examples below.
 
 ```yaml
 # Add under with: on the dry-run step. Replace both example identities.
@@ -156,7 +152,7 @@ jobs:
       # Run your build to produce mod.jar, mod-sources.jar and evidence.zip.
       - name: Validate mod and required attachments
         id: check
-        uses: qb20nh/curseforge-upload@bc33ccf1bccac935f611b9342d05c718e4dca82a # v4.2.0 code
+        uses: qb20nh/curseforge-upload@98d295c26b7104f35ec46fecbece37f0e026285f # v4.2.0
         with:
           dry_run: true
           file_path: build/libs/mod.jar
@@ -172,7 +168,7 @@ jobs:
       - name: Upload mod and required attachments
         if: ${{ inputs.publish && steps.check.outputs.validation_status == 'passed' }}
         id: mod
-        uses: qb20nh/curseforge-upload@bc33ccf1bccac935f611b9342d05c718e4dca82a # v4.2.0 code
+        uses: qb20nh/curseforge-upload@98d295c26b7104f35ec46fecbece37f0e026285f # v4.2.0
         with:
           dry_run: false
           file_path: build/libs/mod.jar
@@ -272,7 +268,7 @@ jobs:
           path: saved-receipt
       - name: Resume missing uploads
         id: mod
-        uses: qb20nh/curseforge-upload@bc33ccf1bccac935f611b9342d05c718e4dca82a # v4.2.0 code
+        uses: qb20nh/curseforge-upload@98d295c26b7104f35ec46fecbece37f0e026285f # v4.2.0
         with:
           receipt: saved-receipt/receipt.json
           file_path: build/libs/mod.jar

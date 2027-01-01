@@ -1,7 +1,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { createHash } = require("node:crypto");
-const { requestJSON, uploadFile, buildForm, catalogOnly, redact } = require("./transport");
+const { MAX_UPLOAD_ATTEMPTS, requestJSON, uploadFile, buildForm, catalogOnly, redact } = require("./transport");
 const { prepareReceipt, readReceipt, previewReceipt } = require("./receipts");
 const { EnvHttpProxyAgent } = require("undici");
 const { publicationStatus, renderSummary } = require("./reporting");
@@ -478,7 +478,7 @@ async function upload(
             }
             if (attempt > 1)
               await onProgress?.(
-                `Retrying attachment ${path.basename(file.path)} (attempt ${attempt}/7): parent unavailable or invalid (error 1012).`,
+                `Retrying attachment ${path.basename(file.path)} (attempt ${attempt}/${MAX_UPLOAD_ATTEMPTS}): parent unavailable or invalid (error 1012).`,
               );
           },
           onRetryableRejection: async () => {

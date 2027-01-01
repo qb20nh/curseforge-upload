@@ -159,7 +159,21 @@ for (const [timeoutMs, savingMs, expectedDelays] of [
   });
 }
 
-test("persistent attachment 1012 has seven requests and fixed bounded backoff", async (t) => {
+test("attachment succeeds when the parent becomes available after three minutes", async (t) => {
+  const clock = virtualTime();
+  const s = await server(t, {
+    respond: (_req, res) => {
+      const ready = clock.now() >= 180_000;
+      res.writeHead(ready ? 201 : 400);
+      res.end(JSON.stringify(ready ? { id: 987 } : { errorCode: 1012 }));
+    },
+  });
+  assert.equal(await uploadFile(await options(t, s, clock)), 987);
+  assert.equal(clock.now(), 246_000);
+  assert.equal(s.uploads.length, 8);
+});
+
+test("persistent attachment 1012 has eight requests and fixed bounded backoff", async (t) => {
   const s = await server(t, {
     respond: (_req, res) => {
       res.writeHead(400);
@@ -171,11 +185,11 @@ test("persistent attachment 1012 has seven requests and fixed bounded backoff", 
     assert.equal(error.status, 400);
     assert.equal(error.errorCode, 1012);
     assert.equal(error.uncertain, false);
-    assert.equal(error.attempts, 7);
+    assert.equal(error.attempts, 8);
     return true;
   });
-  assert.equal(s.uploads.length, 7);
-  assert.deepEqual(clock.delays, [2000, 4000, 8000, 16000, 30000, 30000]);
+  assert.equal(s.uploads.length, 8);
+  assert.deepEqual(clock.delays, [2000, 4000, 8000, 16000, 32000, 64000, 120000]);
 });
 
 test("main-file 1012 is never retried", async (t) => {
@@ -359,7 +373,7 @@ test("complete HTTP errors retain structured codes beyond the displayed excerpt 
   const clock = virtualTime();
   await assert.rejects(uploadFile(await options(t, s, clock)), (error) => {
     assert.equal(error.errorCode, 1012);
-    assert.equal(error.attempts, 7);
+    assert.equal(error.attempts, 8);
     assert.equal(error.message.includes(token), false);
     assert.match(error.message, /\[REDACTED\]/);
     const displayed = error.message.split("): ")[1];

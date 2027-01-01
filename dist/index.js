@@ -70167,7 +70167,7 @@ const UNCERTAIN =
   " Upload result is uncertain; check the CurseForge dashboard's project files before retrying.";
 const RESPONSE_LIMIT = 1024 * 1024;
 const EXCERPT_LIMIT = 4096;
-const RETRY_DELAYS = [2_000, 4_000, 8_000, 16_000, 30_000, 30_000];
+const RETRY_DELAYS = [2_000, 4_000, 8_000, 16_000, 32_000, 64_000, 120_000];
 
 function redact(text, token) {
   return token ? String(text).split(token).join("[REDACTED]") : String(text);
@@ -70437,7 +70437,7 @@ async function uploadFile({
   }
 }
 
-module.exports = { catalogOnly, requestJSON, redact, UNCERTAIN, uploadFile, buildForm };
+module.exports = { MAX_UPLOAD_ATTEMPTS: RETRY_DELAYS.length + 1, catalogOnly, requestJSON, redact, UNCERTAIN, uploadFile, buildForm };
 
 
 /***/ }),
@@ -70448,7 +70448,7 @@ module.exports = { catalogOnly, requestJSON, redact, UNCERTAIN, uploadFile, buil
 const fs = __nccwpck_require__(3024);
 const path = __nccwpck_require__(6760);
 const { createHash } = __nccwpck_require__(7598);
-const { requestJSON, uploadFile, buildForm, catalogOnly, redact } = __nccwpck_require__(8629);
+const { MAX_UPLOAD_ATTEMPTS, requestJSON, uploadFile, buildForm, catalogOnly, redact } = __nccwpck_require__(8629);
 const { prepareReceipt, readReceipt, previewReceipt } = __nccwpck_require__(2623);
 const { EnvHttpProxyAgent } = __nccwpck_require__(6752);
 const { publicationStatus, renderSummary } = __nccwpck_require__(9190);
@@ -70925,7 +70925,7 @@ async function upload(
             }
             if (attempt > 1)
               await onProgress?.(
-                `Retrying attachment ${path.basename(file.path)} (attempt ${attempt}/7): parent unavailable or invalid (error 1012).`,
+                `Retrying attachment ${path.basename(file.path)} (attempt ${attempt}/${MAX_UPLOAD_ATTEMPTS}): parent unavailable or invalid (error 1012).`,
               );
           },
           onRetryableRejection: async () => {

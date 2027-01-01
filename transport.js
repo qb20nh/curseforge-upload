@@ -4,7 +4,7 @@ const UNCERTAIN =
   " Upload result is uncertain; check the CurseForge dashboard's project files before retrying.";
 const RESPONSE_LIMIT = 1024 * 1024;
 const EXCERPT_LIMIT = 4096;
-const RETRY_DELAYS = [2_000, 4_000, 8_000, 16_000, 30_000, 30_000];
+const RETRY_DELAYS = [2_000, 4_000, 8_000, 16_000, 32_000, 64_000, 120_000];
 
 function redact(text, token) {
   return token ? String(text).split(token).join("[REDACTED]") : String(text);
@@ -274,4 +274,4 @@ async function uploadFile({
   }
 }
 
-module.exports = { catalogOnly, requestJSON, redact, UNCERTAIN, uploadFile, buildForm };
+module.exports = { MAX_UPLOAD_ATTEMPTS: RETRY_DELAYS.length + 1, catalogOnly, requestJSON, redact, UNCERTAIN, uploadFile, buildForm };

@@ -602,29 +602,29 @@ test("persistent parent rejection saves pending files and resumes without repeat
   };
   const first = actionCore(f.inputs);
   await runAction(first, options);
-  assert.equal(s.uploads.length, 8);
-  assert.deepEqual(delays, [2000, 4000, 8000, 16000, 30000, 30000]);
+  assert.equal(s.uploads.length, 9);
+  assert.deepEqual(delays, [2000, 4000, 8000, 16000, 32000, 64000, 120000]);
   assert.deepEqual(outputs(first, "id"), []);
   const failure = first.events.find((event) => event[0] === "failed")[1];
   assert.match(failure, /1012/);
   assert.match(failure, /partial/i);
-  assert.match(failure, /retry attempts: 6/i);
+  assert.match(failure, /retry attempts: 7/i);
   assert.equal(failure.includes(token), false);
   const saved = await actionReceipt(first);
   assert.equal(saved.receipt.parentID, 101);
   assert.equal(saved.receipt.files[0].metadata.isMarkedForManualRelease, true);
   assert.deepEqual(saved.receipt.files.map((file) => file.state), ["accepted", "pending", "pending"]);
-  assert.deepEqual(saved.receipt.files.map((file) => file.attempts), [1, 7, 0]);
+  assert.deepEqual(saved.receipt.files.map((file) => file.attempts), [1, 8, 0]);
   rejectParent = false;
   const resumed = actionCore({ ...f.inputs, receipt: saved.file });
   await runAction(resumed, options);
   assert.deepEqual(outputs(resumed, "id"), [["output", "id", "101"]]);
   assert.equal(resumed.events.filter((event) => event[0] === "failed").length, 0);
-  assert.equal(s.uploads.length, 10);
+  assert.equal(s.uploads.length, 11);
   assert.equal(s.uploads.map(parseUpload).filter((data) => data.filename === path.basename(f.files[0].file)).length, 1);
   const after = await actionReceipt(resumed);
-  assert.deepEqual(after.receipt.files.map((file) => file.id), [101, 109, 110]);
-  assert.deepEqual(after.receipt.files.map((file) => file.attempts), [1, 8, 1]);
+  assert.deepEqual(after.receipt.files.map((file) => file.id), [101, 110, 111]);
+  assert.deepEqual(after.receipt.files.map((file) => file.attempts), [1, 9, 1]);
 });
 
 test("uncertain main requires reconciliation and accepted ID supplies the parent for pending attachments", async (t) => {

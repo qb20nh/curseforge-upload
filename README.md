@@ -214,7 +214,7 @@ Self-hosted runners can configure `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` (in
 
 Catalog requests have a 30-second deadline each. Each file has one 10-minute upload deadline shared by its requests, response parsing and retry delays. Uploads use native multipart fields `file` and `metadata`; FormData generates the Content-Type boundary automatically. Files remain backed by disk, so avoid modifying them while the action runs.
 
-An attachment retries only after a complete HTTP 400 JSON response with numeric `errorCode` exactly `1012`. It makes at most seven attempts, waiting 2, 4, 8, 16, 30 and 30 seconds between them; the deadline can stop it earlier. Every allowed retry submits the same bytes and metadata. Main uploads, other errors, redirects and uncertain results are never automatically retried.
+An attachment retries only after a complete HTTP 400 JSON response with numeric `errorCode` exactly `1012`. It makes at most eight attempts, waiting 2, 4, 8, 16, 32, 64 and 120 seconds between them. This gives CurseForge up to 4 minutes and 6 seconds of retry delays to recognize a new parent file. The per-file deadline still applies. Every allowed retry submits the same bytes and metadata. Main uploads, other errors, redirects and uncertain results are never automatically retried.
 
 On complete upload success, `steps.<step-id>.outputs.id` is the accepted ID of `file_path` as a string. It is emitted only after every selected file has an accepted ID. Failure emits no successful `id`. Reports distinguish partial and complete uploads and include the parent ID, accepted/pending files, attempt counts and receipt path.
 
